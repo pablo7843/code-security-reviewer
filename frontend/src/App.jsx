@@ -12,6 +12,30 @@ const LANGUAGES = {
   php:        { label: 'PHP',        ext: php() },
 }
 
+const TEXT = {
+  es: {
+    subtitle: 'Análisis estático + IA local · Ollama + CodeLlama',
+    code: 'Código a analizar', analyze: '🔍 Analizar código', analyzing: 'Analizando...',
+    reasoning: '🧠 Razonamiento de la IA', thinking: 'pensando...', completed: '✅ completado',
+    results: 'Resultados', staticReady: '⚡ estático listo · IA analizando...', aiThinking: '🧠 IA razonando...', done: '✅ análisis completo',
+    empty: 'Pega tu código y pulsa analizar', detecting: 'Detectando patrones...',
+    found: n => `⚡ ${n} hallazgo${n > 1 ? 's' : ''} · IA analizando...`,
+    static: 'estático', ai: 'IA', line: 'línea', wrong: '¿Qué está mal?', exploit: '¿Cómo se explotaría?', fix: 'Fix sugerido',
+    names: {},
+  },
+  en: {
+    subtitle: 'Static analysis + local AI · Ollama + CodeLlama',
+    code: 'Code to analyze', analyze: '🔍 Analyze code', analyzing: 'Analyzing...',
+    reasoning: '🧠 AI reasoning', thinking: 'thinking...', completed: '✅ completed',
+    results: 'Results', staticReady: '⚡ static ready · AI analyzing...', aiThinking: '🧠 AI thinking...', done: '✅ analysis complete',
+    empty: 'Paste your code and press analyze', detecting: 'Detecting patterns...',
+    found: n => `⚡ ${n} finding${n > 1 ? 's' : ''} · AI analyzing...`,
+    static: 'static', ai: 'AI', line: 'line', wrong: 'What is wrong?', exploit: 'How would it be exploited?', fix: 'Suggested fix',
+    // La API manda siempre los mismos códigos
+    names: { 'CRÍTICO': 'CRITICAL', ALTO: 'HIGH', MEDIO: 'MEDIUM', BAJO: 'LOW', SEGURO: 'SAFE', Otro: 'Other' },
+  },
+}
+
 const EXAMPLE = `from flask import Flask, request
 import sqlite3, os
 
@@ -32,27 +56,27 @@ def files():
 
 app.run(debug=True)`
 
-function FindingCard({ finding }) {
+function FindingCard({ finding, t }) {
   const [open, setOpen] = useState(false)
   const isStatic = finding.source === 'static'
   return (
     <div className="finding-card">
       <div className="finding-header" onClick={() => setOpen(!open)}>
-        <span className={`sev-dot sev-${finding.severity}`} />
+        <span className={`sev-dot sev-${finding.severity}`} role="img" aria-label={t.names[finding.severity] ?? finding.severity} title={t.names[finding.severity] ?? finding.severity} />
         <span className="finding-title">{finding.title}</span>
-        <span className="finding-type">{finding.type}</span>
+        <span className="finding-type">{t.names[finding.type] ?? finding.type}</span>
         {isStatic
-          ? <span style={{ fontSize: '0.7rem', background: '#1e3a5f', color: '#60a5fa', padding: '2px 6px', borderRadius: '4px' }}>estático</span>
-          : <span style={{ fontSize: '0.7rem', background: '#1a2e1a', color: '#4ade80', padding: '2px 6px', borderRadius: '4px' }}>IA</span>
+          ? <span style={{ fontSize: '0.7rem', background: '#1e3a5f', color: '#60a5fa', padding: '2px 6px', borderRadius: '4px' }}>{t.static}</span>
+          : <span style={{ fontSize: '0.7rem', background: '#1a2e1a', color: '#4ade80', padding: '2px 6px', borderRadius: '4px' }}>{t.ai}</span>
         }
-        {finding.line && <span className="finding-line">línea {finding.line}</span>}
+        {finding.line && <span className="finding-line">{t.line} {finding.line}</span>}
         <span style={{ color: '#475569', fontSize: '0.8rem' }}>{open ? '▲' : '▼'}</span>
       </div>
       {open && (
         <div className="finding-body">
-          <div className="finding-section"><h4>¿Qué está mal?</h4><p>{finding.description}</p></div>
-          <div className="finding-section"><h4>¿Cómo se explotaría?</h4><p>{finding.exploit}</p></div>
-          <div className="finding-section"><h4>Fix sugerido</h4><pre>{finding.fix}</pre></div>
+          <div className="finding-section"><h4>{t.wrong}</h4><p>{finding.description}</p></div>
+          <div className="finding-section"><h4>{t.exploit}</h4><p>{finding.exploit}</p></div>
+          <div className="finding-section"><h4>{t.fix}</h4><pre>{finding.fix}</pre></div>
         </div>
       )}
     </div>
@@ -60,6 +84,8 @@ function FindingCard({ finding }) {
 }
 
 export default function App() {
+  const [ui, setUi]             = useState(() => localStorage.getItem('lang') || (navigator.language.startsWith('es') ? 'es' : 'en'))
+  const t = TEXT[ui] ?? TEXT.en
   const [code, setCode]         = useState(EXAMPLE)
   const [lang, setLang]         = useState('python')
   const [findings, setFindings] = useState([])
@@ -76,6 +102,14 @@ export default function App() {
     }
   }, [aiTokens])
 
+  useEffect(() => { document.documentElement.lang = ui }, [ui])
+
+  function changeUi() {
+    const next = ui === 'es' ? 'en' : 'es'
+    localStorage.setItem('lang', next)
+    setUi(next)
+  }
+
   async function analyze() {
     setPhase('loading')
     setError(null)
@@ -88,7 +122,7 @@ export default function App() {
       const res = await fetch('/api/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code, language: lang })
+        body: JSON.stringify({ code, language: lang, lang: ui })
       })
 
       const reader = res.body.getReader()
@@ -150,15 +184,16 @@ export default function App() {
       <header>
         <div>
           <h1>🔐 Code Security Reviewer</h1>
-          <span>Análisis estático + IA local · Ollama + CodeLlama</span>
+          <span>{t.subtitle}</span>
         </div>
+        <button className="lang-btn" onClick={changeUi} lang={ui === 'es' ? 'en' : 'es'}>{ui === 'es' ? 'English' : 'Español'}</button>
       </header>
 
       <div className="main-grid">
         <div>
           <div className="panel">
             <div className="panel-header">
-              <span>Código a analizar</span>
+              <span>{t.code}</span>
               <select value={lang} onChange={e => setLang(e.target.value)}>
                 {Object.entries(LANGUAGES).map(([k, v]) =>
                   <option key={k} value={k}>{v.label}</option>
@@ -174,21 +209,21 @@ export default function App() {
             />
           </div>
           <button className="analyze-btn" onClick={analyze} disabled={isLoading || !code.trim()}>
-            {isLoading ? 'Analizando...' : '🔍 Analizar código'}
+            {isLoading ? t.analyzing : t.analyze}
           </button>
 
           {/* Panel razonamiento IA */}
           {(phase === 'thinking' || phase === 'done' || aiTokens) && (
             <div className="panel" style={{ marginTop: '1rem' }}>
               <div className="panel-header">
-                <span>🧠 Razonamiento de la IA</span>
+                <span>{t.reasoning}</span>
                 {phase === 'thinking' && (
                   <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#a78bfa', fontSize: '0.8rem' }}>
                     <div className="spinner" style={{ width: 12, height: 12, borderWidth: 2, borderTopColor: '#a78bfa' }} />
-                    pensando...
+                    {t.thinking}
                   </span>
                 )}
-                {phase === 'done' && <span style={{ color: '#4ade80', fontSize: '0.8rem' }}>✅ completado</span>}
+                {phase === 'done' && <span style={{ color: '#4ade80', fontSize: '0.8rem' }}>{t.completed}</span>}
               </div>
               <div
                 ref={tokensRef}
@@ -216,23 +251,23 @@ export default function App() {
 
         <div className="panel">
           <div className="panel-header">
-            <span>Resultados</span>
-            {phase === 'static' && <span style={{ color: '#60a5fa', fontSize: '0.8rem' }}>⚡ estático listo · IA analizando...</span>}
-            {phase === 'thinking' && <span style={{ color: '#a78bfa', fontSize: '0.8rem' }}>🧠 IA razonando...</span>}
-            {phase === 'done' && <span style={{ color: '#4ade80', fontSize: '0.8rem' }}>✅ análisis completo</span>}
+            <span>{t.results}</span>
+            {phase === 'static' && <span style={{ color: '#60a5fa', fontSize: '0.8rem' }}>{t.staticReady}</span>}
+            {phase === 'thinking' && <span style={{ color: '#a78bfa', fontSize: '0.8rem' }}>{t.aiThinking}</span>}
+            {phase === 'done' && <span style={{ color: '#4ade80', fontSize: '0.8rem' }}>{t.done}</span>}
           </div>
 
           {phase === 'idle' && findings.length === 0 && (
             <div className="empty">
               <span style={{ fontSize: '2rem' }}>🛡️</span>
-              <span>Pega tu código y pulsa analizar</span>
+              <span>{t.empty}</span>
             </div>
           )}
 
           {phase === 'loading' && (
             <div className="loading">
               <div className="spinner" />
-              <span>Detectando patrones...</span>
+              <span>{t.detecting}</span>
             </div>
           )}
 
@@ -241,19 +276,19 @@ export default function App() {
               {riskLevel && (
                 <div className="summary-bar">
                   <span style={{ color: '#94a3b8', fontSize: '0.82rem' }}>{summary}</span>
-                  <span className={`risk-badge risk-${riskLevel}`}>{riskLevel}</span>
+                  <span className={`risk-badge risk-${riskLevel}`}>{t.names[riskLevel] ?? riskLevel}</span>
                 </div>
               )}
               {!riskLevel && (
                 <div className="summary-bar">
                   <span style={{ color: '#60a5fa', fontSize: '0.82rem' }}>
-                    ⚡ {findings.length} hallazgo{findings.length > 1 ? 's' : ''} · IA analizando...
+                    {t.found(findings.length)}
                   </span>
                   <div className="spinner" style={{ width: 14, height: 14, borderWidth: 2 }} />
                 </div>
               )}
               <div className="findings-list">
-                {findings.map(f => <FindingCard key={f.id} finding={f} />)}
+                {findings.map(f => <FindingCard key={f.id} finding={f} t={t} />)}
               </div>
             </>
           )}
