@@ -1,8 +1,10 @@
 <div align="center">
-<a href="https://pcliment.is-a.dev/"><img src=".github/banner.svg" alt="Code Security Reviewer: un editor de codigo escaneado por una lupa, con una linea marcada en rojo" width="100%"></a>
+<a href="https://pcliment.is-a.dev/"><img src=".github/banner.svg" alt="Code Security Reviewer: a code editor scanned by a magnifying glass, with one line marked in red" width="100%"></a>
 </div>
 
 <div align="center">
+
+**English** · [Español](README.es.md)
 
 # 🔐 Code Security Reviewer
 
@@ -14,148 +16,156 @@
 [![Vite](https://img.shields.io/badge/Vite-646CFF?style=for-the-badge&logo=vite&logoColor=white)](https://vitejs.dev/)
 [![Ollama](https://img.shields.io/badge/Ollama-000000?style=for-the-badge&logo=ollama&logoColor=white)](https://ollama.com/)
 
-**Herramienta de análisis de seguridad de código: combina reglas estáticas con un modelo de IA ejecutado en local (Ollama · CodeLlama) para detectar vulnerabilidades y patrones inseguros, con resultados en streaming.**
+**A code security analysis tool: it combines static rules with an AI model running locally (Ollama · CodeLlama) to detect vulnerabilities and insecure patterns, with streaming results.**
 
-[🐛 Reportar Bug](https://github.com/pablo7843/code-security-reviewer/issues) · [💡 Solicitar Feature](https://github.com/pablo7843/code-security-reviewer/issues)
+[🐛 Report a bug](https://github.com/pablo7843/code-security-reviewer/issues) · [💡 Request a feature](https://github.com/pablo7843/code-security-reviewer/issues)
 
 </div>
 
 ---
 
-## 📋 Tabla de Contenidos
+## 📋 Table of contents
 
-- [Descripción](#-descripción)
-- [Sistema de Análisis](#-sistema-de-análisis-de-seguridad)
-- [Stack Tecnológico](#-stack-tecnológico)
-- [Arquitectura](#-arquitectura)
-- [Instalación](#-instalación)
-- [Estructura del Proyecto](#-estructura-del-proyecto)
-- [Autor](#-autor)
-
----
-
-## 📖 Descripción
-
-Code Security Reviewer analiza fragmentos de código en busca de vulnerabilidades. Pegas el código en el editor, eliges el lenguaje y recibes dos oleadas de resultados:
-
-1. **Reglas estáticas** (regex) que se devuelven al instante.
-2. **Análisis con IA local** — un modelo **CodeLlama** servido por **Ollama**, que busca vulnerabilidades adicionales y va emitiendo su respuesta **token a token** mediante streaming NDJSON.
-
-Todo corre en local: no se envía el código a ningún servicio externo ni hace falta API key.
+- [Description](#-description)
+- [Security analysis](#-security-analysis)
+- [Tech stack](#-tech-stack)
+- [Architecture](#-architecture)
+- [Installation](#-installation)
+- [Project structure](#-project-structure)
+- [Author](#-author)
 
 ---
 
-## 🔍 Sistema de Análisis de Seguridad
+## 📖 Description
 
-El backend aplica seis reglas estáticas antes de llamar a la IA:
+Code Security Reviewer checks code snippets for vulnerabilities. You paste the code into the editor, choose the language and get two waves of results:
 
-| Regla | Tipo | Severidad |
-|-------|------|-----------|
-| Concatenación en queries SQL | SQLi | 🔴 CRÍTICO |
-| Credenciales / tokens hardcodeados | Secrets | 🟠 ALTO |
-| `debug=True` en producción | Config | 🟡 MEDIO |
-| Input de usuario en rutas de fichero | Path Traversal | 🟠 ALTO |
-| Input concatenado en salida HTML | XSS | 🟠 ALTO |
-| Input de usuario en comandos del sistema | Command Injection | 🔴 CRÍTICO |
+1. **Static rules** (regex), returned instantly.
+2. **Local AI analysis**: a **CodeLlama** model served by **Ollama**, which looks for additional vulnerabilities and sends its answer **token by token** through NDJSON streaming.
 
-Cada hallazgo incluye descripción, ejemplo de explotación y fix sugerido. Después, el modelo de IA recibe el código (y qué se detectó ya en estático) y propone vulnerabilidades adicionales en formato JSON.
+Everything runs locally: the code is not sent to any external service and no API key is needed.
 
-**Respuesta en streaming** (`/analyze`, `application/x-ndjson`), una línea por evento:
-- `static` — hallazgos de las reglas estáticas
-- `token` — tokens de la IA según se generan
-- `ai` — JSON final del análisis de IA
-- `error` — si algo falla
+The interface, the findings and the AI's answer are available in **English and Spanish**. It starts in the browser's language and has a button to switch.
 
 ---
 
-## 🛠️ Stack Tecnológico
+## 🔍 Security analysis
 
-| Capa | Tecnología |
-|------|-----------|
+The backend applies six static rules before calling the AI:
+
+| Rule | Type | Severity |
+|------|------|----------|
+| Concatenation in SQL queries | SQLi | 🔴 CRITICAL |
+| Hardcoded credentials / tokens | Secrets | 🟠 HIGH |
+| `debug=True` in production | Config | 🟡 MEDIUM |
+| User input in file paths | Path Traversal | 🟠 HIGH |
+| Input concatenated into HTML output | XSS | 🟠 HIGH |
+| User input in system commands | Command Injection | 🔴 CRITICAL |
+
+Each finding includes a description, an example of how to exploit it and a suggested fix. Then the AI model receives the code (and what the static rules already found) and proposes additional vulnerabilities as JSON.
+
+**Streaming response** (`/analyze`, `application/x-ndjson`), one line per event:
+- `static`: findings from the static rules
+- `token`: AI tokens as they are generated
+- `ai`: final JSON of the AI analysis
+- `error`: if something fails
+
+The request accepts `"lang": "en"` or `"es"` (the default) for the texts. The severity codes are always the same, whatever the language: `CRÍTICO`, `ALTO`, `MEDIO`, `BAJO` and `SEGURO`.
+
+---
+
+## 🛠️ Tech stack
+
+| Layer | Technology |
+|-------|-----------|
 | **Backend** | Python 3.12 + FastAPI + httpx |
-| **IA (local)** | Ollama · modelo `codellama:7b` |
+| **AI (local)** | Ollama · `codellama:7b` model |
 | **Frontend** | React 18 + Vite 5 |
-| **Editor** | CodeMirror (`@uiw/react-codemirror`) — JS, Python, Java, PHP |
-| **Transporte** | Streaming NDJSON (`StreamingResponse`) |
-| **Deploy** | Docker Compose (ollama + backend + frontend) |
+| **Editor** | CodeMirror (`@uiw/react-codemirror`): JS, Python, Java, PHP |
+| **Transport** | NDJSON streaming (`StreamingResponse`) |
+| **Deployment** | Docker Compose (ollama + backend + frontend) |
 
 ---
 
-## 🏗️ Arquitectura
+## 🏗️ Architecture
 
 ```
-Navegador  →  Frontend (React + Vite, puerto 3000)
+Browser  →  Frontend (React + Vite, port 3000)
                  │  proxy /api  →  backend:8000
                  ▼
-          FastAPI (puerto 8000)
-                 │  1) reglas estáticas (regex)  → respuesta inmediata
-                 │  2) POST /analyze (stream)    → tokens de IA
+          FastAPI (port 8000)
+                 │  1) static rules (regex)    → immediate response
+                 │  2) POST /analyze (stream)  → AI tokens
                  ▼
-          Ollama (puerto 11434) · codellama:7b
+          Ollama (port 11434) · codellama:7b
 ```
 
 ---
 
-## 🚀 Instalación
+## 🚀 Installation
 
-### Con Docker (recomendado)
+### With Docker (recommended)
 
 ```bash
-# 1. Clonar
+# 1. Clone
 git clone https://github.com/pablo7843/code-security-reviewer.git
 cd code-security-reviewer
 
-# 2. Levantar los tres servicios (ollama + backend + frontend)
+# 2. Start the three services (ollama + backend + frontend)
 docker compose up --build
 
-# 3. Descargar el modelo dentro del contenedor de Ollama (una sola vez)
+# 3. Download the model inside the Ollama container (only once)
 docker exec -it csr-ollama ollama pull codellama:7b
 ```
 
-Abre `http://localhost:3000`. El backend hace un *warmup* del modelo al arrancar; la primera respuesta de IA puede tardar mientras el modelo se carga.
+Open `http://localhost:3000`. The backend warms up the model on start-up; the first AI answer may take a while as the model loads.
 
-> Las reglas estáticas funcionan aunque el modelo aún no esté descargado; solo el bloque de IA necesita `codellama:7b`.
+> The static rules work even if the model has not been downloaded yet; only the AI part needs `codellama:7b`.
 
-### Sin Docker (desarrollo)
+### Without Docker (development)
 
 ```bash
 # Backend
 cd backend
 pip install -r requirements.txt
-# Ajusta OLLAMA_URL en main.py si tu Ollama no está en el host por defecto
+# Change OLLAMA_URL in main.py if your Ollama is not on the default host
 uvicorn main:app --reload --port 8000
 
-# Frontend (otra terminal)
+# Frontend (another terminal)
 cd frontend
 npm install
 npm run dev
 ```
 
+The backend tests need neither Ollama nor the model: `cd backend && python -m unittest`.
+
 ---
 
-## 📂 Estructura del Proyecto
+## 📂 Project structure
 
 ```
 code-security-reviewer/
 ├── backend/
-│   ├── main.py            # FastAPI: reglas estáticas + stream a Ollama
+│   ├── main.py            # FastAPI: static rules + stream to Ollama
+│   ├── test_main.py       # tests: languages and severity codes
 │   ├── requirements.txt
 │   └── Dockerfile
 ├── frontend/
 │   ├── src/
-│   │   ├── App.jsx        # editor CodeMirror + render del stream
+│   │   ├── App.jsx        # CodeMirror editor, texts and stream rendering
 │   │   ├── main.jsx
 │   │   └── index.css
 │   ├── index.html
 │   ├── vite.config.js     # proxy /api → backend:8000
 │   └── Dockerfile
 ├── docker-compose.yml     # ollama + backend + frontend
-└── README.md
+├── README.md
+└── README.es.md
 ```
 
 ---
 
-## 👤 Autor
+## 👤 Author
 
 **Pablo Climent**
 
