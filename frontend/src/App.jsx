@@ -1,305 +1,207 @@
-import { useState, useRef, useEffect } from 'react'
-import CodeMirror from '@uiw/react-codemirror'
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import CodeMirror, { Decoration, EditorView } from '@uiw/react-codemirror'
 import { javascript } from '@codemirror/lang-javascript'
 import { python } from '@codemirror/lang-python'
 import { java } from '@codemirror/lang-java'
 import { php } from '@codemirror/lang-php'
+import { analyze, firstSyntaxError } from './engine/analyze.js'
+import { EXAMPLES } from './examples.js'
+import { toMarkdown } from './report.js'
+import { TEXT } from './texts.js'
 
 const LANGUAGES = {
-  javascript: { label: 'JavaScript', ext: javascript() },
-  python:     { label: 'Python',     ext: python() },
-  java:       { label: 'Java',       ext: java() },
-  php:        { label: 'PHP',        ext: php() },
+  python: ['Python', python()],
+  javascript: ['JavaScript / TypeScript', javascript({ jsx: true, typescript: true })],
+  java: ['Java', java()],
+  php: ['PHP', php()],
 }
+const DEMO = location.hostname.endsWith('.github.io')
+const MAX_AI = 20_000
+const SEV = { CRÍTICO: 'crit', ALTO: 'high', MEDIO: 'med', BAJO: 'low' }
 
-const TEXT = {
-  es: {
-    subtitle: 'Análisis estático + IA local · Ollama + CodeLlama',
-    code: 'Código a analizar', analyze: '🔍 Analizar código', analyzing: 'Analizando...',
-    reasoning: '🧠 Razonamiento de la IA', thinking: 'pensando...', completed: '✅ completado',
-    results: 'Resultados', staticReady: '⚡ estático listo · IA analizando...', aiThinking: '🧠 IA razonando...', done: '✅ análisis completo',
-    empty: 'Pega tu código y pulsa analizar', detecting: 'Detectando patrones...',
-    found: n => `⚡ ${n} hallazgo${n > 1 ? 's' : ''} · IA analizando...`,
-    static: 'estático', ai: 'IA', line: 'línea', wrong: '¿Qué está mal?', exploit: '¿Cómo se explotaría?', fix: 'Fix sugerido',
-    names: {},
-  },
-  en: {
-    subtitle: 'Static analysis + local AI · Ollama + CodeLlama',
-    code: 'Code to analyze', analyze: '🔍 Analyze code', analyzing: 'Analyzing...',
-    reasoning: '🧠 AI reasoning', thinking: 'thinking...', completed: '✅ completed',
-    results: 'Results', staticReady: '⚡ static ready · AI analyzing...', aiThinking: '🧠 AI thinking...', done: '✅ analysis complete',
-    empty: 'Paste your code and press analyze', detecting: 'Detecting patterns...',
-    found: n => `⚡ ${n} finding${n > 1 ? 's' : ''} · AI analyzing...`,
-    static: 'static', ai: 'AI', line: 'line', wrong: 'What is wrong?', exploit: 'How would it be exploited?', fix: 'Suggested fix',
-    // La API manda siempre los mismos códigos
-    names: { 'CRÍTICO': 'CRITICAL', ALTO: 'HIGH', MEDIO: 'MEDIUM', BAJO: 'LOW', SEGURO: 'SAFE', Otro: 'Other' },
-  },
-}
-
-const EXAMPLE = `from flask import Flask, request
-import sqlite3, os
-
-app = Flask(__name__)
-SECRET_TOKEN = "gh_pat_11ABCDEF1234567890"
-
-@app.route('/search')
-def search():
-    username = request.args.get('user')
-    conn = sqlite3.connect('users.db')
-    result = conn.execute("SELECT * FROM users WHERE name = '" + username + "'").fetchall()
-    return "<h1>Resultados para " + username + "</h1>"
-
-@app.route('/files')
-def files():
-    filename = request.args.get('name')
-    return open(os.path.join('/var/app/', filename)).read()
-
-app.run(debug=True)`
-
-function FindingCard({ finding, t }) {
-  const [open, setOpen] = useState(false)
-  const isStatic = finding.source === 'static'
+function Finding({ f, t, goTo }) {
   return (
-    <div className="finding-card">
-      <div className="finding-header" onClick={() => setOpen(!open)}>
-        <span className={`sev-dot sev-${finding.severity}`} role="img" aria-label={t.names[finding.severity] ?? finding.severity} title={t.names[finding.severity] ?? finding.severity} />
-        <span className="finding-title">{finding.title}</span>
-        <span className="finding-type">{t.names[finding.type] ?? finding.type}</span>
-        {isStatic
-          ? <span style={{ fontSize: '0.7rem', background: '#1e3a5f', color: '#60a5fa', padding: '2px 6px', borderRadius: '4px' }}>{t.static}</span>
-          : <span style={{ fontSize: '0.7rem', background: '#1a2e1a', color: '#4ade80', padding: '2px 6px', borderRadius: '4px' }}>{t.ai}</span>
-        }
-        {finding.line && <span className="finding-line">{t.line} {finding.line}</span>}
-        <span style={{ color: '#475569', fontSize: '0.8rem' }}>{open ? '▲' : '▼'}</span>
+    <details className={`finding ${SEV[f.severity]}`}>
+      <summary>
+        <span className="sev">{t.sev[f.severity]}</span>
+        <span className="title">{f.title}</span>
+        {f.source === 'ai' && <span className="tag ai">{t.ai}</span>}
+        {f.source === 'static' && !f.certain && <span className="tag">{t.maybe}</span>}
+        {f.line && <button className="line" aria-label={`${t.goTo} ${f.line}`} onClick={e => { e.preventDefault(); goTo(f.line) }}>{t.line} {f.line}</button>}
+      </summary>
+      <div className="body">
+        {f.source === 'ai' && <p className="note">{t.aiNote}</p>}
+        {f.source === 'static' && !f.certain && f.rule !== 'hash' && <p className="note">{t.maybeNote}</p>}
+        {f.trace?.length > 1 && (
+          <>
+            <h3>{t.path}</h3>
+            <ol className="trace">
+              {f.trace.map((s, i) => (
+                <li key={s.line}>
+                  <button onClick={() => goTo(s.line)} aria-label={`${t.goTo} ${s.line}`}>{s.line}</button>
+                  <code>{s.code}</code>
+                  <span>{i === 0 ? t.enters : i === f.trace.length - 1 ? t.harm : t.passes}</span>
+                </li>
+              ))}
+            </ol>
+          </>
+        )}
+        <h3>{t.wrong}</h3><p>{f.description}</p>
+        {f.exploit && <><h3>{t.exploit}</h3><p>{f.exploit}</p></>}
+        {f.fix && <><h3>{t.fix}</h3><p>{f.fix}</p></>}
+        {f.code && <pre>{f.code}</pre>}
       </div>
-      {open && (
-        <div className="finding-body">
-          <div className="finding-section"><h4>{t.wrong}</h4><p>{finding.description}</p></div>
-          <div className="finding-section"><h4>{t.exploit}</h4><p>{finding.exploit}</p></div>
-          <div className="finding-section"><h4>{t.fix}</h4><pre>{finding.fix}</pre></div>
-        </div>
-      )}
-    </div>
+    </details>
   )
 }
 
 export default function App() {
-  const [ui, setUi]             = useState(() => localStorage.getItem('lang') || (navigator.language.startsWith('es') ? 'es' : 'en'))
+  const [ui, setUi] = useState(() => localStorage.getItem('lang') || (navigator.language.startsWith('es') ? 'es' : 'en'))
   const t = TEXT[ui] ?? TEXT.en
-  const [code, setCode]         = useState(EXAMPLE)
-  const [lang, setLang]         = useState('python')
-  const [findings, setFindings] = useState([])
-  const [summary, setSummary]   = useState('')
-  const [riskLevel, setRiskLevel] = useState('')
-  const [phase, setPhase]       = useState('idle')
-  const [aiTokens, setAiTokens] = useState('')
-  const [error, setError]       = useState(null)
-  const tokensRef = useRef(null)
+  const [language, setLanguage] = useState('python')
+  const [code, setCode] = useState(EXAMPLES.python)
+  const [server, setServer] = useState({ ai: DEMO ? 'demo' : 'checking' })
+  const [ai, setAi] = useState({ phase: 'idle', tokens: '', findings: [], summary: '' })
+  const view = useRef(null), abort = useRef(null), tokens = useRef(null)
 
-  useEffect(() => {
-    if (tokensRef.current) {
-      tokensRef.current.scrollTop = tokensRef.current.scrollHeight
-    }
-  }, [aiTokens])
+  // El motor tarda milisegundos: se analiza mientras se escribe
+  const input = useDeferredValue(code)
+  const { found, badLine, crash } = useMemo(() => {
+    try { return { found: analyze(input, language, ui), badLine: firstSyntaxError(input, language) } } catch (e) { console.error(e); return { found: [], crash: true } }
+  }, [input, language, ui])
+  const findings = [...found, ...ai.findings]
+  const counts = Object.keys(SEV).map(s => [s, findings.filter(f => f.severity === s).length])
+
+  const marks = useMemo(() => EditorView.decorations.of(v => {
+    const worst = new Map()
+    for (const f of [...found].reverse()) if (f.line <= v.state.doc.lines) worst.set(f.line, SEV[f.severity])
+    return Decoration.set([...worst].map(([n, c]) => Decoration.line({ class: `hit ${c}` }).range(v.state.doc.line(n).from)), true)
+  }), [found])
+  const extensions = useMemo(() => [LANGUAGES[language][1], marks, EditorView.contentAttributes.of({ 'aria-label': t.editor })], [language, marks, t])
 
   useEffect(() => { document.documentElement.lang = ui }, [ui])
+  useEffect(() => { if (tokens.current) tokens.current.scrollTop = tokens.current.scrollHeight }, [ai.tokens])
 
-  function changeUi() {
-    const next = ui === 'es' ? 'en' : 'es'
-    localStorage.setItem('lang', next)
-    setUi(next)
+  async function check() {
+    setServer({ ai: 'checking' })
+    try {
+      const res = await fetch('api/health')
+      setServer(res.ok ? await res.json() : { ai: 'no_server' })
+    } catch { setServer({ ai: 'no_server' }) }
+  }
+  useEffect(() => { if (!DEMO) check() }, [])
+
+  /** Lo que dijo la IA vale solo para el código que leyó. */
+  function change(next) {
+    abort.current?.abort()
+    setAi({ phase: 'idle', tokens: '', findings: [], summary: '' })
+    setCode(next)
+  }
+  function pick(next) {
+    const untouched = !code.trim() || code === EXAMPLES[language]
+    change(untouched ? EXAMPLES[next] : code)
+    setLanguage(next)
+  }
+  function goTo(n) {
+    const v = view.current
+    if (!v || n > v.state.doc.lines) return
+    const at = v.state.doc.line(n).from
+    v.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'center' }) })
+    v.focus()
+  }
+  function download() {
+    const url = URL.createObjectURL(new Blob([toMarkdown(findings, language, t, { incomplete: !!badLine })], { type: 'text/markdown' }))
+    Object.assign(document.createElement('a'), { href: url, download: t.md.file }).click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
-  async function analyze() {
-    setPhase('loading')
-    setError(null)
-    setFindings([])
-    setSummary('')
-    setRiskLevel('')
-    setAiTokens('')
-
+  async function ask() {
+    const control = abort.current = new AbortController()
+    const mine = fn => { if (abort.current === control && !control.signal.aborted) setAi(fn) }
+    const fail = (error, model) => mine(a => ({ ...a, phase: 'error', error, model }))
+    setAi({ phase: 'thinking', tokens: '', findings: [], summary: '' })
+    if (code.length > MAX_AI) return fail('too_long')
+    let ended = false
     try {
-      const res = await fetch('/api/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code, language: lang, lang: ui })
+      const res = await fetch('api/analyze', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: control.signal,
+        body: JSON.stringify({ code, language, lang: ui, found: found.map(f => `${f.title} (${f.line})`).slice(0, 200) }),
       })
-
-      const reader = res.body.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ''
-
-      while (true) {
+      if (!res.ok) return fail('no_server')
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+      let rest = ''
+      for (;;) {
         const { done, value } = await reader.read()
         if (done) break
-
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split('\n')
-        buffer = lines.pop()
-
-        for (const line of lines) {
-          if (!line.trim()) continue
-          try {
-            const msg = JSON.parse(line)
-
-            if (msg.type === 'static') {
-              setFindings(msg.findings)
-              setPhase('static')
-            }
-
-            if (msg.type === 'token') {
-              setAiTokens(prev => prev + msg.token)
-              if (phase !== 'thinking') setPhase('thinking')
-            }
-
-            if (msg.type === 'ai') {
-              setSummary(msg.data.summary || '')
-              setRiskLevel(msg.data.risk_level || '')
-              setFindings(prev => {
-                const ai = (msg.data.findings || []).map((f, i) => ({
-                  ...f, id: prev.length + i + 1, source: 'ai'
-                }))
-                return [...prev, ...ai]
-              })
-              setPhase('done')
-            }
-
-            if (msg.type === 'error') {
-              setError(msg.message)
-              setPhase('idle')
-            }
-          } catch {}
+        const lines = (rest + value).split('\n')
+        rest = lines.pop()
+        for (const m of lines.filter(Boolean).map(l => JSON.parse(l))) {
+          if (m.type === 'token') mine(a => ({ ...a, tokens: a.tokens + m.token }))
+          if (m.type === 'error') { ended = true; fail(m.code, m.model) }
+          if (m.type === 'ai') { ended = true; mine(a => ({ ...a, phase: 'done', summary: m.data.summary, findings: m.data.findings.map(f => ({ ...f, source: 'ai' })) })) }
         }
       }
-    } catch (e) {
-      setError(e.message)
-      setPhase('idle')
-    }
+      if (!ended) fail('bad_answer')
+    } catch (e) { if (e.name !== 'AbortError') fail('no_server') }
   }
-
-  const isLoading = phase === 'loading' || phase === 'static' || phase === 'thinking'
+  function stop() { abort.current?.abort(); setAi(a => ({ ...a, phase: 'idle', tokens: '' })) }
+  const say = (key, model) => { const s = t.aiState[key] ?? t.aiState.ai_failed; return typeof s === 'function' ? s(model) : s }
 
   return (
-    <div className="app">
+    <>
       <header>
-        <div>
-          <h1>🔐 Code Security Reviewer</h1>
-          <span>{t.subtitle}</span>
-        </div>
-        <button className="lang-btn" onClick={changeUi} lang={ui === 'es' ? 'en' : 'es'}>{ui === 'es' ? 'English' : 'Español'}</button>
+        <h1>CODE<b>SECURITY</b><span>REVIEWER</span></h1>
+        <a href="https://github.com/pablo7843/code-security-reviewer" target="_blank" rel="noopener">{t.source}</a>
+        <button lang={ui === 'es' ? 'en' : 'es'} onClick={() => { const next = ui === 'es' ? 'en' : 'es'; localStorage.setItem('lang', next); stop(); setAi(a => ({ ...a, findings: [], summary: '' })); setUi(next) }}>{ui === 'es' ? 'EN' : 'ES'}</button>
       </header>
+      <main>
+        <div className="hero"><img src="scene.svg" alt="" width="256" height="104" /><p>{t.intro}</p></div>
 
-      <div className="main-grid">
-        <div>
-          <div className="panel">
-            <div className="panel-header">
-              <span>{t.code}</span>
-              <select value={lang} onChange={e => setLang(e.target.value)}>
-                {Object.entries(LANGUAGES).map(([k, v]) =>
-                  <option key={k} value={k}>{v.label}</option>
-                )}
-              </select>
-            </div>
-            <CodeMirror
-              value={code}
-              height="400px"
-              theme="dark"
-              extensions={[LANGUAGES[lang].ext]}
-              onChange={setCode}
-            />
+        <section className="panel" aria-labelledby="h-code">
+          <div className="bar">
+            <h2 id="h-code">{t.code}</h2>
+            <select aria-label={t.language} value={language} onChange={e => pick(e.target.value)}>
+              {Object.entries(LANGUAGES).map(([k, [name]]) => <option key={k} value={k}>{name}</option>)}
+            </select>
+            <button onClick={() => change(EXAMPLES[language])}>{t.example}</button>
+            <button onClick={() => change('')}>{t.clear}</button>
           </div>
-          <button className="analyze-btn" onClick={analyze} disabled={isLoading || !code.trim()}>
-            {isLoading ? t.analyzing : t.analyze}
-          </button>
+          <CodeMirror value={code} height="560px" theme="dark" extensions={extensions} onChange={change} onCreateEditor={v => { view.current = v }} />
+        </section>
 
-          {/* Panel razonamiento IA */}
-          {(phase === 'thinking' || phase === 'done' || aiTokens) && (
-            <div className="panel" style={{ marginTop: '1rem' }}>
-              <div className="panel-header">
-                <span>{t.reasoning}</span>
-                {phase === 'thinking' && (
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#a78bfa', fontSize: '0.8rem' }}>
-                    <div className="spinner" style={{ width: 12, height: 12, borderWidth: 2, borderTopColor: '#a78bfa' }} />
-                    {t.thinking}
-                  </span>
-                )}
-                {phase === 'done' && <span style={{ color: '#4ade80', fontSize: '0.8rem' }}>{t.completed}</span>}
-              </div>
-              <div
-                ref={tokensRef}
-                style={{
-                  padding: '1rem',
-                  fontFamily: 'monospace',
-                  fontSize: '0.78rem',
-                  color: '#a78bfa',
-                  background: '#0a0d14',
-                  maxHeight: '200px',
-                  overflowY: 'auto',
-                  whiteSpace: 'pre-wrap',
-                  lineHeight: 1.6,
-                  borderTop: '1px solid #1e2535'
-                }}
-              >
-                {aiTokens}
-                {phase === 'thinking' && (
-                  <span style={{ display: 'inline-block', width: 8, height: 14, background: '#a78bfa', marginLeft: 2, animation: 'blink 1s step-end infinite', verticalAlign: 'text-bottom' }} />
-                )}
-              </div>
+        <div className="right">
+          <section className="panel" aria-labelledby="h-res">
+            <div className="bar">
+              <h2 id="h-res">{t.results}</h2>
+              <button onClick={download} disabled={!input.trim() || crash}>{t.report}</button>
             </div>
-          )}
+            <div className="counts" aria-live="polite">
+              {counts.map(([s, n]) => <div key={s} className={`count ${SEV[s]} ${n ? '' : 'zero'}`}><b>{crash ? '?' : n}</b>{t.sev[s]}</div>)}
+            </div>
+            {crash && <p className="warn" role="alert">{t.crash}</p>}
+            {badLine && input.trim() && <p className="warn">{t.syntax(badLine)} <button onClick={() => goTo(badLine)}>{t.line} {badLine}</button></p>}
+            {!input.trim() ? <p className="empty">{t.empty}</p>
+              : !findings.length && !crash && <div className="empty"><p>{t.clean}</p><p className="dim">{t.cleanNote}</p></div>}
+            {findings.map((f, i) => <Finding key={`${f.source}${f.rule ?? i}${f.line}`} f={f} t={t} goTo={goTo} />)}
+          </section>
+
+          <section className="panel" aria-labelledby="h-ai">
+            <div className="bar">
+              <h2 id="h-ai">{t.aiTitle}</h2>
+              {ai.phase === 'thinking' ? <button onClick={stop}>{t.stop}</button>
+                : server.ai === 'ready' ? <button className="go" onClick={ask} disabled={!code.trim()}>{t.ask}</button>
+                : !['demo', 'checking'].includes(server.ai) && <button onClick={check}>{t.retry}</button>}
+            </div>
+            <p className={`ai-state ${ai.phase === 'error' ? 'warn' : ''}`} aria-live="polite">
+              {ai.phase === 'thinking' ? t.thinking
+                : ai.phase === 'error' ? say(ai.error, ai.model)
+                : ai.phase === 'done' ? `${ai.findings.length ? t.aiMore(ai.findings.length) : t.aiNone} ${ai.summary}`
+                : say(server.ai, server.model)}
+            </p>
+            {ai.phase === 'thinking' && ai.tokens && <pre className="tokens" ref={tokens}>{ai.tokens}</pre>}
+          </section>
         </div>
-
-        <div className="panel">
-          <div className="panel-header">
-            <span>{t.results}</span>
-            {phase === 'static' && <span style={{ color: '#60a5fa', fontSize: '0.8rem' }}>{t.staticReady}</span>}
-            {phase === 'thinking' && <span style={{ color: '#a78bfa', fontSize: '0.8rem' }}>{t.aiThinking}</span>}
-            {phase === 'done' && <span style={{ color: '#4ade80', fontSize: '0.8rem' }}>{t.done}</span>}
-          </div>
-
-          {phase === 'idle' && findings.length === 0 && (
-            <div className="empty">
-              <span style={{ fontSize: '2rem' }}>🛡️</span>
-              <span>{t.empty}</span>
-            </div>
-          )}
-
-          {phase === 'loading' && (
-            <div className="loading">
-              <div className="spinner" />
-              <span>{t.detecting}</span>
-            </div>
-          )}
-
-          {findings.length > 0 && (
-            <>
-              {riskLevel && (
-                <div className="summary-bar">
-                  <span style={{ color: '#94a3b8', fontSize: '0.82rem' }}>{summary}</span>
-                  <span className={`risk-badge risk-${riskLevel}`}>{t.names[riskLevel] ?? riskLevel}</span>
-                </div>
-              )}
-              {!riskLevel && (
-                <div className="summary-bar">
-                  <span style={{ color: '#60a5fa', fontSize: '0.82rem' }}>
-                    {t.found(findings.length)}
-                  </span>
-                  <div className="spinner" style={{ width: 14, height: 14, borderWidth: 2 }} />
-                </div>
-              )}
-              <div className="findings-list">
-                {findings.map(f => <FindingCard key={f.id} finding={f} t={t} />)}
-              </div>
-            </>
-          )}
-
-          {error && (
-            <div className="empty" style={{ color: '#ef4444' }}>
-              <span>⚠️ {error}</span>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
+      </main>
+    </>
   )
 }

@@ -1,5 +1,6 @@
 node_modules/
+dist/
 __pycache__/
 *.pyc
 .env
-ollama_data/
+venv/

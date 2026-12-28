@@ -1,29 +1,36 @@
 services:
   ollama:
     image: ollama/ollama
-    container_name: csr-ollama
-    ports:
-      - "11434:11434"
     volumes:
       - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      retries: 20
     restart: unless-stopped
+
+  # Descarga el modelo la primera vez y termina
+  model:
+    image: ollama/ollama
+    entrypoint: ["ollama", "pull", "${OLLAMA_MODEL:-codellama:7b}"]
+    environment:
+      - OLLAMA_HOST=ollama:11434
+    depends_on:
+      ollama:
+        condition: service_healthy
 
   backend:
     build: ./backend
-    container_name: csr-backend
-    ports:
-      - "8000:8000"
     environment:
       - OLLAMA_URL=http://ollama:11434
-    depends_on:
-      - ollama
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-codellama:7b}
     restart: unless-stopped
 
+  # Único puerto abierto, y solo en este equipo
   frontend:
     build: ./frontend
-    container_name: csr-frontend
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:8080"
     depends_on:
       - backend
     restart: unless-stopped
